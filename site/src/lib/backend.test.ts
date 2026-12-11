@@ -26,6 +26,8 @@ test('pages without a server block have no backend', () => {
 	// The type has to be the attribute, not text that contains it.
 	assert.equal(extractServerCode(`<script data-type="pagedrop/server">${handler}</script>`), null);
 	assert.equal(extractServerCode(`<script src="pagedrop/server"></script>`), null);
+	assert.equal(extractServerCode(`<script data-note="x type=pagedrop/server" type="module">x()</script>`), null);
+	assert.equal(extractServerCode(`<script type="module" type="pagedrop/server">x()</script>`), null);
 });
 
 test('two server blocks or an empty one are errors', () => {

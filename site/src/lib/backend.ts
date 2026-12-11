@@ -12,7 +12,16 @@ export const SERVER_SCRIPT_TYPE = 'pagedrop/server';
 // Matching both in one left-to-right scan skips scripts inside comments, as browsers do,
 // and keeps "<!--" inside a script's own text as part of that script.
 const COMMENT_OR_SCRIPT = /<!--[\s\S]*?(?:-->|$)|<script\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/script\s*>/gi;
-const TYPE_ATTRIBUTE = /(?:^|\s)type\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i;
+// One attribute at a time, so "type=" inside another attribute's quoted value is never read as the type.
+const ATTRIBUTE = /([^\s"'=<>\/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+
+function scriptType(attributes: string) {
+	for (const [, name, double, single, bare] of attributes.matchAll(ATTRIBUTE)) {
+		// Browsers use the first of repeated attributes.
+		if (name.toLowerCase() === 'type') return (double ?? single ?? bare ?? '').trim().toLowerCase();
+	}
+	return '';
+}
 
 export class BackendError extends Error {}
 
@@ -24,9 +33,7 @@ export function extractServerCode(html: string): string | null {
 	const blocks: string[] = [];
 	for (const [, attributes, body] of html.matchAll(COMMENT_OR_SCRIPT)) {
 		if (attributes === undefined) continue; // a comment
-		const match = TYPE_ATTRIBUTE.exec(attributes);
-		const type = (match?.[1] ?? match?.[2] ?? match?.[3] ?? '').trim().toLowerCase();
-		if (type === SERVER_SCRIPT_TYPE) blocks.push(body);
+		if (scriptType(attributes) === SERVER_SCRIPT_TYPE) blocks.push(body);
 	}
 	if (blocks.length > 1) {
 		throw new BackendError(`A page can have only one <script type="${SERVER_SCRIPT_TYPE}"> block; this one has ${blocks.length}.`);
