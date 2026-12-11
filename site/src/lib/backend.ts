@@ -8,7 +8,9 @@
 
 export const SERVER_SCRIPT_TYPE = 'pagedrop/server';
 
-const SCRIPT = /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi;
+const COMMENT = /<!--[\s\S]*?(?:-->|$)/g;
+// Attribute values in quotes may contain ">".
+const SCRIPT = /<script\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/script\s*>/gi;
 const TYPE_ATTRIBUTE = /(?:^|\s)type\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i;
 
 export class BackendError extends Error {}
@@ -19,7 +21,8 @@ export class BackendError extends Error {}
  */
 export function extractServerCode(html: string): string | null {
 	const blocks: string[] = [];
-	for (const [, attributes, body] of html.matchAll(SCRIPT)) {
+	// Browsers ignore scripts inside comments, so a commented-out example is not a backend.
+	for (const [, attributes, body] of html.replace(COMMENT, '').matchAll(SCRIPT)) {
 		const match = TYPE_ATTRIBUTE.exec(attributes);
 		const type = (match?.[1] ?? match?.[2] ?? match?.[3] ?? '').trim().toLowerCase();
 		if (type === SERVER_SCRIPT_TYPE) blocks.push(body);
@@ -34,8 +37,18 @@ export function extractServerCode(html: string): string | null {
 }
 
 export function isHtml(contentType: string | undefined) {
-	return /^text\/html\b/i.test(contentType ?? '');
+	return /^text\/html\s*(;|$)/i.test(contentType ?? '');
 }
+
+/** The Worker reads the whole page to find its backend, so pages with one stay small. */
+export const MAX_BACKEND_PAGE_BYTES = 1024 * 1024;
+
+/**
+ * R2 custom metadata naming the account that wrote an object. A backend runs
+ * only when it matches the account that owns the address now, so files left
+ * behind by a deleted account never run with a new owner's secrets.
+ */
+export const ownerMetadata = (userId: string) => ({ owner: userId });
 
 /** Secret names look like environment variables: WEBHOOK_URL, RESEND_API_KEY. */
 export const MAX_SECRETS = 50;
@@ -52,10 +65,12 @@ export function secretNameProblem(name: string): string | null {
  * Cookies on the request are dropped before a backend sees it: sign-in cookies
  * for pagedrop.page cover every subdomain. Set-Cookie headers that name a
  * Domain are dropped from the reply, so a backend can only set cookies for its
- * own host.
+ * own host, and so is Clear-Site-Data, whose "cookies" directive would clear
+ * them for all of pagedrop.page.
  */
 export function hostOnlyCookies(headers: Headers) {
 	const kept = headers.getSetCookie().filter((cookie) => !/;\s*domain\s*=/i.test(cookie));
 	headers.delete('set-cookie');
 	for (const cookie of kept) headers.append('set-cookie', cookie);
+	headers.delete('clear-site-data');
 }

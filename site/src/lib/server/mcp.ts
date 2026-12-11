@@ -6,7 +6,7 @@ import { accountOrigin, appOrigin, rootDomain } from './site.ts';
 import { applyEdits } from '#lib/edits.ts';
 import { allowed, formatQuota, MAX_FILE_BYTES, quotaProblem, recordUsage, STORAGE_QUOTA_BYTES } from './limits.ts';
 import { encodeKey, keyProblem } from '#lib/keys.ts';
-import { BackendError, extractServerCode, isHtml, secretNameProblem, SERVER_SCRIPT_TYPE } from '#lib/backend.ts';
+import { BackendError, extractServerCode, isHtml, MAX_BACKEND_PAGE_BYTES, ownerMetadata, secretNameProblem, SERVER_SCRIPT_TYPE } from '#lib/backend.ts';
 import { backendsEnabled } from './backend.ts';
 import { deleteSecret, SecretError, secretNames, setSecret } from './secrets.ts';
 
@@ -191,7 +191,7 @@ function secretName(raw: unknown) {
  * Checks an HTML page's server block before it is saved, and says what the
  * block will do once it is live. Empty for pages without one.
  */
-function backendNote(account: Account, type: string, content: string, link: string) {
+function backendNote(account: Account, type: string, content: string, link: string, bytes: number) {
 	if (!isHtml(type)) return '';
 	let code: string | null;
 	try {
@@ -201,6 +201,7 @@ function backendNote(account: Account, type: string, content: string, link: stri
 		throw error;
 	}
 	if (!code) return '';
+	if (bytes > MAX_BACKEND_PAGE_BYTES) throw new ToolError('Pages with a backend can be at most 1 MB.');
 	if (!backendsEnabled(account)) {
 		return `\nThe page has a <script type="${SERVER_SCRIPT_TYPE}"> block, but page backends are not turned on for this address yet, so requests other than GET get a 403.`;
 	}
@@ -235,9 +236,10 @@ async function callTool(name: string, args: Json, account: Account, url: URL) {
 			const exists = `A file already exists at ${key}. Pass replace: true to overwrite it, or pick another key.`;
 			if (existing && args.replace !== true) throw new ToolError(exists);
 			checkQuota(account, existing?.size ?? 0, body.byteLength);
-			const note = backendNote(account, type, args.content, link(key));
+			const note = backendNote(account, type, args.content, link(key), body.byteLength);
 			const object = await env.FILES.put(objectKey(key), body, {
 				httpMetadata: { contentType: type },
+				customMetadata: ownerMetadata(account.clerk_user_id),
 				...(args.replace === true ? {} : { onlyIf: { etagDoesNotMatch: '*' } })
 			});
 			if (!object) throw new ToolError(exists);
@@ -283,9 +285,10 @@ async function callTool(name: string, args: Json, account: Account, url: URL) {
 			}
 			const afterBytes = new TextEncoder().encode(after);
 			checkQuota(account, object.size, afterBytes.byteLength);
-			const note = backendNote(account, type, after, link(key));
+			const note = backendNote(account, type, after, link(key), afterBytes.byteLength);
 			const written = await env.FILES.put(objectKey(key), afterBytes, {
 				httpMetadata: object.httpMetadata,
+				customMetadata: ownerMetadata(account.clerk_user_id),
 				onlyIf: { etagMatches: object.etag }
 			});
 			if (!written) throw new ToolError(`${key} changed while editing. Read it again and retry.`);

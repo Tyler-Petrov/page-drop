@@ -8,6 +8,13 @@ test('finds the one pagedrop/server block in any quoting or case', () => {
 	assert.equal(extractServerCode(`<p>hi</p><script type="pagedrop/server">\n${handler}\n</script>`), handler);
 	assert.equal(extractServerCode(`<SCRIPT TYPE='PageDrop/Server'>${handler}</SCRIPT>`), handler);
 	assert.equal(extractServerCode(`<script data-x="1" type=pagedrop/server>${handler}</script >`), handler);
+	assert.equal(extractServerCode(`<script data-note="a > b" type="pagedrop/server">${handler}</script>`), handler);
+});
+
+test('script blocks inside HTML comments are not backends', () => {
+	const block = `<script type="pagedrop/server">${handler}</script>`;
+	assert.equal(extractServerCode(`<!-- example: ${block} -->`), null);
+	assert.equal(extractServerCode(`<!-- old: ${block} -->${block}`), handler);
 });
 
 test('pages without a server block have no backend', () => {
@@ -28,6 +35,7 @@ test('only HTML pages have backends', () => {
 	assert.equal(isHtml('text/html; charset=utf-8'), true);
 	assert.equal(isHtml('TEXT/HTML'), true);
 	assert.equal(isHtml('text/plain'), false);
+	assert.equal(isHtml('text/html-template'), false);
 	assert.equal(isHtml(undefined), false);
 });
 
@@ -41,6 +49,8 @@ test('replies can set cookies only for their own host', () => {
 	headers.append('set-cookie', 'a=1; Path=/; HttpOnly');
 	headers.append('set-cookie', '__session=x; Domain=.pagedrop.page; Path=/');
 	headers.append('set-cookie', 'b=2;domain=pagedrop.page');
+	headers.set('clear-site-data', '"cookies"');
 	hostOnlyCookies(headers);
 	assert.deepEqual(headers.getSetCookie(), ['a=1; Path=/; HttpOnly']);
+	assert.equal(headers.has('clear-site-data'), false);
 });

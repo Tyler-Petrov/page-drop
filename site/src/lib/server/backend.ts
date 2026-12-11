@@ -1,5 +1,5 @@
 import { env } from 'cloudflare:workers';
-import { BackendError, extractServerCode, hostOnlyCookies, isHtml, SERVER_SCRIPT_TYPE } from '#lib/backend.ts';
+import { BackendError, extractServerCode, hostOnlyCookies, isHtml, MAX_BACKEND_PAGE_BYTES, SERVER_SCRIPT_TYPE } from '#lib/backend.ts';
 import type { ServingAccount } from './db.ts';
 import { allowed } from './limits.ts';
 import { secretEnv } from './secrets.ts';
@@ -31,11 +31,17 @@ export function backendsEnabled(account: Pick<ServingAccount, 'clerk_user_id' | 
 
 /** The page's backend reply, or null when there is no file at the key. */
 export async function runBackend(account: ServingAccount, key: string, request: Request): Promise<Response | null> {
-	const object = await env.FILES.get(`${account.subdomain}/${key}`);
-	if (!object) return null;
+	// Counted before the file is read, so floods of POSTs to any page cost one rate limit check each.
+	if (!(await allowed('BACKEND_LIMITER', account.subdomain))) {
+		return message(429, 'Too many requests to this address. Wait a minute and try again.', { 'retry-after': '60' });
+	}
+	const head = await env.FILES.head(`${account.subdomain}/${key}`);
+	if (!head) return null;
 
 	const noBackend = () => message(405, 'This page only answers GET and HEAD.', { allow: 'GET, HEAD' });
-	if (!isHtml(object.httpMetadata?.contentType)) return noBackend();
+	if (!isHtml(head.httpMetadata?.contentType) || head.size > MAX_BACKEND_PAGE_BYTES) return noBackend();
+	const object = await env.FILES.get(`${account.subdomain}/${key}`, { onlyIf: { etagMatches: head.etag } });
+	if (!object || !('body' in object)) return message(409, 'This page changed while loading. Try again.');
 	let code: string | null;
 	try {
 		code = extractServerCode(await object.text());
@@ -45,11 +51,11 @@ export async function runBackend(account: ServingAccount, key: string, request: 
 	}
 	if (!code) return noBackend();
 	if (!backendsEnabled(account)) return message(403, 'Page backends are not turned on for this address yet.');
-	if (!(await allowed('BACKEND_LIMITER', account.subdomain))) {
-		return message(429, 'Too many requests to this address. Wait a minute and try again.', { 'retry-after': '60' });
+	if (object.customMetadata?.owner !== account.clerk_user_id) {
+		return message(403, "This page's backend was published by an earlier owner of this address. Publish it again to run it.");
 	}
 
-	const id = `${account.subdomain}/${key}@${object.etag}@${account.secrets_version}`;
+	const id = `${account.clerk_user_id}/${account.subdomain}/${key}@${object.etag}@${account.secrets_version}`;
 	const worker = env.LOADER.get(id, async () => ({
 		compatibilityDate: COMPATIBILITY_DATE,
 		mainModule: 'page.js',
@@ -70,7 +76,6 @@ export async function runBackend(account: ServingAccount, key: string, request: 
 		console.error('backend', id, error);
 		return message(500, `This page's <script type="${SERVER_SCRIPT_TYPE}"> backend failed.`);
 	}
-	if (reply.webSocket) return reply;
 
 	const replyHeaders = new Headers(reply.headers);
 	hostOnlyCookies(replyHeaders);

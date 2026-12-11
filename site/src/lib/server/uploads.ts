@@ -3,6 +3,7 @@ import { takeUpload } from './db.ts';
 import { sha256Hex } from './crypto.ts';
 import { accountOrigin } from './site.ts';
 import { encodeKey } from '#lib/keys.ts';
+import { ownerMetadata } from '#lib/backend.ts';
 import { allowed, MAX_FILE_BYTES, quotaProblem, recordUsage } from './limits.ts';
 
 export const UPLOAD_PATH = /^\/api\/v1\/uploads\/(pdu_[0-9a-f]{64})$/;
@@ -41,6 +42,7 @@ export async function handleUpload(request: Request, url: URL, id: string) {
 
 	const object = await env.FILES.put(objectKey, request.body ?? new ArrayBuffer(0), {
 		httpMetadata: { contentType: upload.content_type },
+		customMetadata: ownerMetadata(account.clerk_user_id),
 		...(upload.replace ? {} : { onlyIf: { etagDoesNotMatch: '*' } })
 	});
 	if (!object) return message(412, exists);
