@@ -3,7 +3,6 @@ import { BackendError, extractServerCode, hostOnlyCookies, isHtml, MAX_BACKEND_P
 import type { ServingAccount } from './db.ts';
 import { allowed } from './limits.ts';
 import { secretEnv } from './secrets.ts';
-import { isAdmin } from './viewer.ts';
 
 /**
  * Runs a page's <script type="pagedrop/server"> block for every request to the
@@ -24,9 +23,17 @@ function message(status: number, text: string, extra: Record<string, string> = {
 	});
 }
 
-/** Backends start out limited to admin accounts while the feature is new. */
-export function backendsEnabled(account: Pick<ServingAccount, 'clerk_user_id' | 'email'>) {
-	return isAdmin(account.clerk_user_id, account.email?.toLowerCase() ?? null);
+/**
+ * The Worker Loader binding. Dynamic Workers need Workers Paid, so the binding
+ * is left out of wrangler.jsonc until the account has it, and backends answer
+ * 503 until then. See "worker_loaders" in wrangler.jsonc.
+ */
+function loader() {
+	return (env as { LOADER?: WorkerLoader }).LOADER;
+}
+
+export function backendsAvailable() {
+	return loader() !== undefined;
 }
 
 /** The page's backend reply, or null when there is no file at the key. */
@@ -52,14 +59,15 @@ export async function runBackend(account: ServingAccount, key: string, request: 
 		throw error;
 	}
 	if (!code) return noBackend();
-	if (!backendsEnabled(account)) return message(403, 'Page backends are not turned on for this address yet.');
+	const workers = loader();
+	if (!workers) return message(503, 'Page backends are not switched on for this server yet.');
 	if (object.customMetadata?.owner !== account.clerk_user_id) {
 		return message(403, "This page's backend was published by an earlier owner of this address. Publish it again to run it.");
 	}
 
 	// The account's creation time keeps a forgotten and re-created account from reusing a warm Worker.
 	const id = `${account.clerk_user_id}@${account.requested_at}/${account.subdomain}/${key}@${object.etag}@${account.secrets_version}`;
-	const worker = env.LOADER.get(id, async () => ({
+	const worker = workers.get(id, async () => ({
 		compatibilityDate: COMPATIBILITY_DATE,
 		mainModule: 'page.js',
 		modules: { 'page.js': code },

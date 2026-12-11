@@ -45,7 +45,8 @@ export default {
 - Clerk's cookie covers every subdomain, so the `Cookie` header is removed before page code sees a request. `Set-Cookie` headers with a `Domain` attribute are removed from the reply.
 - Each request gets 50 ms of CPU and 20 subrequests, and each address gets about 120 backend requests a minute in each Cloudflare location (`BACKEND_LIMITER`, which is approximate and per location). Pages with a backend can be at most 1 MB. Errors return a generic 500; the details, which can contain a secret, go only to the Worker logs.
 - Every publish and upload stamps the publishing account in the object's `owner` custom metadata; an edit keeps the existing stamp. A backend runs only when that matches the address's current account, so files left behind by a deleted account never run with a new owner's secrets.
-- For now only admin accounts (`ADMIN_EMAILS`, `ADMIN_USER_IDS`) run backends. Other accounts can publish pages with a block, but requests other than GET get a 403, and `publish` says so. See `backendsEnabled`.
+- Every account can run backends. Admins can still remove access from an abusive account at `/admin`.
+- Dynamic Workers need Workers Paid. Until the account has it, the `worker_loaders` line in `wrangler.jsonc` stays commented out, backend requests get a 503, and `publish` says so. Uncomment it and deploy to switch backends on.
 
 `wrangler dev` rewrites every request URL to the first route's host, so to try a backend locally run one instance per host against the same state, e.g. `npx wrangler dev .svelte-kit/cloudflare/_worker.js --port 8793 --local-upstream <name>.localhost:8793 --persist-to .wrangler/state`. `vite dev` can't load Dynamic Workers. Local workerd doesn't enforce the CPU limit.
 
@@ -95,7 +96,7 @@ npx wrangler secret put ADMIN_EMAILS     # comma-separated; ADMIN_USER_IDS also 
 head -c 32 /dev/urandom | base64 | npx wrangler secret put SECRETS_KEY   # page backend secrets
 ```
 
-Page backends need Workers Paid, which Dynamic Workers require.
+Page backends also need Workers Paid and the `worker_loaders` line in `wrangler.jsonc`.
 
 Add a proxied wildcard DNS record, `*` `AAAA` `100::`, so subdomains reach the Worker. Records for real hosts, such as Clerk's email CNAMEs, take precedence over the wildcard. A hostname that should bypass the Worker also needs its name in `RESERVED_SUBDOMAINS` in `src/lib/site.ts`.
 

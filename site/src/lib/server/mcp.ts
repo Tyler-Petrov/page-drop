@@ -7,7 +7,7 @@ import { applyEdits } from '#lib/edits.ts';
 import { allowed, formatQuota, MAX_FILE_BYTES, quotaProblem, recordUsage, STORAGE_QUOTA_BYTES } from './limits.ts';
 import { encodeKey, keyProblem } from '#lib/keys.ts';
 import { BackendError, extractServerCode, isHtml, MAX_BACKEND_PAGE_BYTES, ownerMetadata, secretNameProblem, SERVER_SCRIPT_TYPE } from '#lib/backend.ts';
-import { backendsEnabled } from './backend.ts';
+import { backendsAvailable } from './backend.ts';
 import { deleteSecret, SecretError, secretNames, setSecret } from './secrets.ts';
 
 /**
@@ -202,8 +202,8 @@ function backendNote(account: Account, type: string, content: string, link: stri
 	}
 	if (!code) return '';
 	if (bytes > MAX_BACKEND_PAGE_BYTES) throw new ToolError('Pages with a backend can be at most 1 MB.');
-	if (!backendsEnabled(account)) {
-		return `\nThe page has a <script type="${SERVER_SCRIPT_TYPE}"> block, but page backends are not turned on for this address yet, so requests other than GET get a 403.`;
+	if (!backendsAvailable()) {
+		return `\nThe page has a <script type="${SERVER_SCRIPT_TYPE}"> block, but page backends are not switched on for this server yet, so requests other than GET get a 503 until they are.`;
 	}
 	if (owner !== account.clerk_user_id) {
 		return `\nThe page's <script type="${SERVER_SCRIPT_TYPE}"> block was published before this account owned it, so it won't run until the page is published again with publish or upload_link.`;

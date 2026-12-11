@@ -48,7 +48,10 @@
 		// Requests to page backends, per account address.
 		{ "name": "BACKEND_LIMITER", "namespace_id": "1004", "simple": { "limit": 120, "period": 60 } }
 	],
-	// Page backends: each page's <script type="pagedrop/server"> block runs as a Dynamic Worker.
-	"worker_loaders": [{ "binding": "LOADER" }],
+	// Page backends: each page's <script type="pagedrop/server"> block runs as a
+	// Dynamic Worker through a LOADER binding. Dynamic Workers need Workers Paid,
+	// so until the account has it the binding stays out and backends answer 503.
+	// To switch them on, add this line and deploy:
+	//   "worker_loaders": [{ "binding": "LOADER" }],
 	"observability": { "enabled": true }
 }
