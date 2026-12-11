@@ -1,0 +1,49 @@
+{
+	"$schema": "./node_modules/wrangler/config-schema.json",
+	"name": "pagedrop-page",
+	"compatibility_date": "2026-11-25",
+	"compatibility_flags": ["nodejs_als"],
+	"main": ".svelte-kit/cloudflare/_worker.js",
+	"assets": {
+		"binding": "ASSETS",
+		"directory": ".svelte-kit/cloudflare"
+	},
+	// The apex serves the app and falls back to the legacy bucket; every other
+	// subdomain is one account's files.
+	"routes": [
+		{ "pattern": "pagedrop.page/*", "zone_name": "pagedrop.page" },
+		{ "pattern": "*.pagedrop.page/*", "zone_name": "pagedrop.page" }
+	],
+	"workers_dev": false,
+	"preview_urls": false,
+	// Secrets, set with `wrangler secret put`: CLERK_SECRET_KEY, and ADMIN_EMAILS
+	// and/or ADMIN_USER_IDS (comma-separated) for who can remove accounts at /admin.
+	"vars": {
+		"ROOT_DOMAIN": "pagedrop.page",
+		"PUBLIC_CLERK_PUBLISHABLE_KEY": "pk_live_Y2xlcmsucGFnZWRyb3AucGFnZSQ",
+		// Browsers reach Clerk only through the Worker, which refuses subdomains. See src/lib/server/clerk-proxy.ts.
+		"PUBLIC_CLERK_PROXY_URL": "https://pagedrop.page/__clerk"
+	},
+	"r2_buckets": [
+		// Hosted accounts. Objects are stored as <subdomain>/<key>.
+		{ "binding": "FILES", "bucket_name": "pagedrop-hosted" },
+		// The bring-your-own bucket that pagedrop.page served before this app existed.
+		{ "binding": "LEGACY", "bucket_name": "page-drop" }
+	],
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "pagedrop",
+			"database_id": "fba85869-357a-4e58-aa72-a9a3d8724cf7",
+			"migrations_dir": "migrations"
+		}
+	],
+	// Workers rate limiting. Keys are per account for writes and MCP calls, and
+	// per IP for sign-up and OAuth. Periods can only be 10 or 60 seconds.
+	"ratelimits": [
+		{ "name": "WRITE_LIMITER", "namespace_id": "1001", "simple": { "limit": 60, "period": 60 } },
+		{ "name": "MCP_LIMITER", "namespace_id": "1002", "simple": { "limit": 300, "period": 60 } },
+		{ "name": "AUTH_LIMITER", "namespace_id": "1003", "simple": { "limit": 30, "period": 60 } }
+	],
+	"observability": { "enabled": true }
+}

@@ -1,0 +1,8 @@
+PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_...
+CLERK_SECRET_KEY=sk_test_...
+ROOT_DOMAIN=localhost
+# Comma-separated. Either list works.
+ADMIN_EMAILS=
+ADMIN_USER_IDS=
+# Development talks to Clerk's own domain, so no proxy.
+PUBLIC_CLERK_PROXY_URL=
