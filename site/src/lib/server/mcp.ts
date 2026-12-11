@@ -6,6 +6,9 @@ import { accountOrigin, appOrigin, rootDomain } from './site.ts';
 import { applyEdits } from '#lib/edits.ts';
 import { allowed, formatQuota, MAX_FILE_BYTES, quotaProblem, recordUsage, STORAGE_QUOTA_BYTES } from './limits.ts';
 import { encodeKey, keyProblem } from '#lib/keys.ts';
+import { BackendError, extractServerCode, isHtml, secretNameProblem, SERVER_SCRIPT_TYPE } from '#lib/backend.ts';
+import { backendsEnabled } from './backend.ts';
+import { deleteSecret, SecretError, secretNames, setSecret } from './secrets.ts';
 
 /**
  * A stateless MCP server over Streamable HTTP: every POST carries one JSON-RPC
@@ -38,7 +41,7 @@ const TOOLS = [
 		name: 'publish',
 		title: 'Publish a page',
 		description:
-			"Publishes text you provide (HTML, Markdown, CSV, JSON, SVG, plain text) as a public file and returns its link. Anyone with the link can open it. Fails if the key already exists unless replace is true. For files on disk, and for binary files such as PDFs, images, or video, use upload_link instead.",
+			`Publishes text you provide (HTML, Markdown, CSV, JSON, SVG, plain text) as a public file and returns its link. Anyone with the link can open it. Fails if the key already exists unless replace is true. For files on disk, and for binary files such as PDFs, images, or video, use upload_link instead.\n\nAn HTML page can have a backend: one <script type="${SERVER_SCRIPT_TYPE}"> block holding a Worker module, e.g. export default { async fetch(request, env) { return Response.json({ ok: true }); } }. GET serves the page as written, and the block stays visible in its source. Any other method to the page's URL (POST, PUT, PATCH, DELETE, OPTIONS) runs the block, so the page's own script can call fetch(location.pathname, { method: 'POST', body }). env holds the account's secrets (see set_secret); never put a secret in the page itself. No cookies reach the backend.`,
 		inputSchema: {
 			type: 'object',
 			properties: {
@@ -115,6 +118,35 @@ const TOOLS = [
 		annotations: { title: 'List published files', readOnlyHint: true, openWorldHint: false }
 	},
 	{
+		name: 'set_secret',
+		title: 'Set a backend secret',
+		description:
+			'Stores a secret, such as an API key or webhook URL, that every page backend on this address reads as env.NAME. Setting an existing name replaces its value. The value is encrypted and can never be read back here, only used by backends.',
+		inputSchema: {
+			type: 'object',
+			properties: {
+				name: { type: 'string', description: 'Capital letters, digits and underscores, e.g. WEBHOOK_URL.' },
+				value: { type: 'string', description: 'The secret value, up to 8 KB.' }
+			},
+			required: ['name', 'value']
+		},
+		annotations: { title: 'Set a backend secret', readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false }
+	},
+	{
+		name: 'list_secrets',
+		title: 'List backend secrets',
+		description: 'Lists the names of the secrets page backends can read, with when each was last set. Values are never shown.',
+		inputSchema: { type: 'object', properties: {} },
+		annotations: { title: 'List backend secrets', readOnlyHint: true, openWorldHint: false }
+	},
+	{
+		name: 'delete_secret',
+		title: 'Delete a backend secret',
+		description: 'Deletes one secret. Backends that read it get undefined from then on.',
+		inputSchema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] },
+		annotations: { title: 'Delete a backend secret', readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false }
+	},
+	{
 		name: 'delete',
 		title: 'Delete a published file',
 		description: 'Deletes one published file. Its link stops working right away. This cannot be undone.',
@@ -146,7 +178,34 @@ function requireActive(account: Account) {
 	if (account.status !== 'active') throw new ToolError(`Publishing to ${account.subdomain}.${rootDomain()} is turned off for this account.`);
 }
 
-const WRITES = new Set(['publish', 'upload_link', 'edit', 'delete']);
+const WRITES = new Set(['publish', 'upload_link', 'edit', 'delete', 'set_secret', 'delete_secret']);
+
+function secretName(raw: unknown) {
+	const name = typeof raw === 'string' ? raw.trim() : '';
+	const problem = secretNameProblem(name);
+	if (problem) throw new ToolError(problem);
+	return name;
+}
+
+/**
+ * Checks an HTML page's server block before it is saved, and says what the
+ * block will do once it is live. Empty for pages without one.
+ */
+function backendNote(account: Account, type: string, content: string, link: string) {
+	if (!isHtml(type)) return '';
+	let code: string | null;
+	try {
+		code = extractServerCode(content);
+	} catch (error) {
+		if (error instanceof BackendError) throw new ToolError(error.message);
+		throw error;
+	}
+	if (!code) return '';
+	if (!backendsEnabled(account)) {
+		return `\nThe page has a <script type="${SERVER_SCRIPT_TYPE}"> block, but page backends are not turned on for this address yet, so requests other than GET get a 403.`;
+	}
+	return `\nIts backend answers every request to ${link} other than GET and HEAD.`;
+}
 
 function checkQuota(account: Account, previousSize: number, nextSize: number) {
 	const problem = quotaProblem(account.bytes_used, previousSize, nextSize);
@@ -176,13 +235,14 @@ async function callTool(name: string, args: Json, account: Account, url: URL) {
 			const exists = `A file already exists at ${key}. Pass replace: true to overwrite it, or pick another key.`;
 			if (existing && args.replace !== true) throw new ToolError(exists);
 			checkQuota(account, existing?.size ?? 0, body.byteLength);
+			const note = backendNote(account, type, args.content, link(key));
 			const object = await env.FILES.put(objectKey(key), body, {
 				httpMetadata: { contentType: type },
 				...(args.replace === true ? {} : { onlyIf: { etagDoesNotMatch: '*' } })
 			});
 			if (!object) throw new ToolError(exists);
 			await recordUsage(account.clerk_user_id, body.byteLength - (existing?.size ?? 0), existing ? 0 : 1);
-			return text(`Published ${link(key)}`);
+			return text(`Published ${link(key)}${note}`);
 		}
 
 		case 'upload_link': {
@@ -223,13 +283,14 @@ async function callTool(name: string, args: Json, account: Account, url: URL) {
 			}
 			const afterBytes = new TextEncoder().encode(after);
 			checkQuota(account, object.size, afterBytes.byteLength);
+			const note = backendNote(account, type, after, link(key));
 			const written = await env.FILES.put(objectKey(key), afterBytes, {
 				httpMetadata: object.httpMetadata,
 				onlyIf: { etagMatches: object.etag }
 			});
 			if (!written) throw new ToolError(`${key} changed while editing. Read it again and retry.`);
 			await recordUsage(account.clerk_user_id, afterBytes.byteLength - object.size);
-			return text(`Updated ${link(key)}`);
+			return text(`Updated ${link(key)}${note}`);
 		}
 
 		case 'read': {
@@ -270,6 +331,25 @@ async function callTool(name: string, args: Json, account: Account, url: URL) {
 			return text(`Deleted ${key}. ${link(key)} no longer works.`);
 		}
 
+		case 'set_secret': {
+			const name = secretName(args.name);
+			if (typeof args.value !== 'string' || !args.value) throw new ToolError('value must be a non-empty string.');
+			const replaced = await setSecret(account.clerk_user_id, name, args.value);
+			return text(`${replaced ? 'Replaced' : 'Set'} ${name}. Page backends on ${origin} read it as env.${name}.`);
+		}
+
+		case 'list_secrets': {
+			const rows = await secretNames(account.clerk_user_id);
+			if (rows.length === 0) return text(`${origin} has no secrets. Add one with set_secret.`);
+			return text(rows.map((row) => `${row.name}  set ${new Date(row.updated_at).toISOString()}`).join('\n'));
+		}
+
+		case 'delete_secret': {
+			const name = secretName(args.name);
+			const deleted = await deleteSecret(account.clerk_user_id, name);
+			return text(deleted ? `Deleted ${name}.` : `There is no secret named ${name}.`);
+		}
+
 		default:
 			throw new RpcError(-32602, `Unknown tool: ${name}`);
 	}
@@ -294,7 +374,7 @@ async function handleMessage(message: RpcMessage, account: Account, url: URL) {
 				protocolVersion: PROTOCOL_VERSIONS.includes(requested) ? requested : PROTOCOL_VERSIONS[0],
 				capabilities: { tools: { listChanged: false } },
 				serverInfo: { name: 'pagedrop', title: 'Page Drop', version: '1.0.0', websiteUrl: appOrigin(url) },
-				instructions: `Page Drop publishes files to ${origin}. Everything published there is public to anyone with the link, so never publish secrets or private data unless the user asks. Use short, extensionless keys such as "q3-report"; the key "index" is the home page. After publishing, give the user the link.`
+				instructions: `Page Drop publishes files to ${origin}. Everything published there is public to anyone with the link, so never publish secrets or private data unless the user asks. Use short, extensionless keys such as "q3-report"; the key "index" is the home page. After publishing, give the user the link. An HTML page can carry its own backend in a <script type="${SERVER_SCRIPT_TYPE}"> block; the publish tool explains how.`
 			};
 		}
 		case 'ping':
@@ -307,7 +387,7 @@ async function handleMessage(message: RpcMessage, account: Account, url: URL) {
 			try {
 				return await callTool(name, (params.arguments as Json) ?? {}, account, url);
 			} catch (error) {
-				if (error instanceof ToolError) return { ...text(error.message), isError: true };
+				if (error instanceof ToolError || error instanceof SecretError) return { ...text(error.message), isError: true };
 				throw error;
 			}
 		}

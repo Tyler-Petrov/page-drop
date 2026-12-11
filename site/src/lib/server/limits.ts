@@ -3,7 +3,7 @@ import { adjustUsage } from './db.ts';
 
 export { formatQuota, MAX_FILE_BYTES, quotaProblem, STORAGE_QUOTA_BYTES } from '#lib/quota.ts';
 
-type Limiter = 'WRITE_LIMITER' | 'MCP_LIMITER' | 'AUTH_LIMITER';
+type Limiter = 'WRITE_LIMITER' | 'MCP_LIMITER' | 'AUTH_LIMITER' | 'BACKEND_LIMITER';
 
 /** True when the key is under its limit. The limits live in wrangler.jsonc. */
 export async function allowed(limiter: Limiter, key: string) {

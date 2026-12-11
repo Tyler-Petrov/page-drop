@@ -8,7 +8,7 @@ The hosted Page Drop service: a SvelteKit app on one Cloudflare Worker.
 
 ### MCP and OAuth
 
-`/mcp` is a stateless Streamable HTTP MCP server: each POST carries a JSON-RPC message and gets a JSON reply. Its tools are `publish`, `upload_link`, `edit`, `read`, `list`, and `delete`. The dashboard shows a two-sentence setup prompt, with a Copy button, that tells an agent to add it.
+`/mcp` is a stateless Streamable HTTP MCP server: each POST carries a JSON-RPC message and gets a JSON reply. Its tools are `publish`, `upload_link`, `edit`, `read`, `list`, `delete`, and `set_secret`, `list_secrets` and `delete_secret` for page backends. The dashboard shows a two-sentence setup prompt, with a Copy button, that tells an agent to add it.
 
 pagedrop.page is the OAuth 2.1 authorization server for it, so MCP clients sign in with a browser link instead of a pasted token:
 
@@ -18,6 +18,35 @@ pagedrop.page is the OAuth 2.1 authorization server for it, so MCP clients sign 
 4. `/oauth/token` exchanges the code for a one-hour access token and a 60-day refresh token. Refresh tokens rotate on every use.
 
 Codes and tokens are stored only as SHA-256 hashes in D1. Disconnecting an app on the dashboard, or an admin removing access, deletes its tokens. `upload_link` stores a one-time, 15-minute link in D1; a `PUT` to `/api/v1/uploads/<id>` with the file body publishes it.
+
+### Page backends
+
+An HTML page can carry its own backend in one `<script type="pagedrop/server">` block. Browsers don't run scripts of an unknown type, so the page is served exactly as published and anyone can read its backend in the page source.
+
+```html
+<script type="pagedrop/server">
+export default {
+	async fetch(request, env) {
+		const { email } = await request.json();
+		await fetch(env.WEBHOOK_URL, { method: 'POST', body: JSON.stringify({ email }) });
+		return Response.json({ ok: true });
+	}
+};
+</script>
+<script>
+	// The page calls its own URL.
+	fetch(location.pathname, { method: 'POST', body: JSON.stringify({ email }) });
+</script>
+```
+
+- GET and HEAD serve the file as before. Every other method on the page's URL runs the block as a [Dynamic Worker](https://developers.cloudflare.com/dynamic-workers/) through the `LOADER` binding (`src/lib/server/backend.ts`). A page with no block answers 405.
+- The loaded Worker is cached under the file's etag and the account's `secrets_version`, so an edit or a secret change takes effect on the next request.
+- `env` holds the account's secrets. The MCP tools `set_secret`, `list_secrets` and `delete_secret` manage them. Values are AES-GCM encrypted in D1 under the `SECRETS_KEY` Worker secret, with the account and name as associated data, and are never shown back.
+- Clerk's cookie covers every subdomain, so the `Cookie` header is removed before page code sees a request. `Set-Cookie` headers with a `Domain` attribute are removed from the reply.
+- Each request gets 50 ms of CPU and 20 subrequests, and each address gets 120 backend requests a minute (`BACKEND_LIMITER`). Errors return a generic 500; the details, which can contain a secret, go only to the Worker logs.
+- For now only admin accounts (`ADMIN_EMAILS`, `ADMIN_USER_IDS`) run backends. Other accounts can publish pages with a block, but requests other than GET get a 403, and `publish` says so. See `backendsEnabled`.
+
+`wrangler dev` rewrites every request URL to the first route's host, so to try a backend locally run one instance per host against the same state, e.g. `npx wrangler dev .svelte-kit/cloudflare/_worker.js --port 8793 --local-upstream <name>.localhost:8793 --persist-to .wrangler/state`. `vite dev` can't load Dynamic Workers. Local workerd doesn't enforce the CPU limit.
 
 ### Why the dashboard is on the apex
 
@@ -62,7 +91,10 @@ npx wrangler d1 create pagedrop          # put the id in wrangler.jsonc
 npm run db:migrate
 npx wrangler secret put CLERK_SECRET_KEY
 npx wrangler secret put ADMIN_EMAILS     # comma-separated; ADMIN_USER_IDS also works
+head -c 32 /dev/urandom | base64 | npx wrangler secret put SECRETS_KEY   # page backend secrets
 ```
+
+Page backends need Workers Paid, which Dynamic Workers require.
 
 Add a proxied wildcard DNS record, `*` `AAAA` `100::`, so subdomains reach the Worker. Records for real hosts, such as Clerk's email CNAMEs, take precedence over the wildcard. A hostname that should bypass the Worker also needs its name in `RESERVED_SUBDOMAINS` in `src/lib/site.ts`.
 

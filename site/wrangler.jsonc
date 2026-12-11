@@ -16,8 +16,9 @@
 	],
 	"workers_dev": false,
 	"preview_urls": false,
-	// Secrets, set with `wrangler secret put`: CLERK_SECRET_KEY, and ADMIN_EMAILS
-	// and/or ADMIN_USER_IDS (comma-separated) for who can remove accounts at /admin.
+	// Secrets, set with `wrangler secret put`: CLERK_SECRET_KEY, ADMIN_EMAILS
+	// and/or ADMIN_USER_IDS (comma-separated) for who can remove accounts at /admin,
+	// and SECRETS_KEY (base64 of 32 random bytes) for page backend secrets.
 	"vars": {
 		"ROOT_DOMAIN": "pagedrop.page",
 		"PUBLIC_CLERK_PUBLISHABLE_KEY": "pk_live_Y2xlcmsucGFnZWRyb3AucGFnZSQ",
@@ -43,7 +44,11 @@
 	"ratelimits": [
 		{ "name": "WRITE_LIMITER", "namespace_id": "1001", "simple": { "limit": 60, "period": 60 } },
 		{ "name": "MCP_LIMITER", "namespace_id": "1002", "simple": { "limit": 300, "period": 60 } },
-		{ "name": "AUTH_LIMITER", "namespace_id": "1003", "simple": { "limit": 30, "period": 60 } }
+		{ "name": "AUTH_LIMITER", "namespace_id": "1003", "simple": { "limit": 30, "period": 60 } },
+		// Requests to page backends, per account address.
+		{ "name": "BACKEND_LIMITER", "namespace_id": "1004", "simple": { "limit": 120, "period": 60 } }
 	],
+	// Page backends: each page's <script type="pagedrop/server"> block runs as a Dynamic Worker.
+	"worker_loaders": [{ "binding": "LOADER" }],
 	"observability": { "enabled": true }
 }

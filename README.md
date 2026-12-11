@@ -4,6 +4,8 @@ Page Drop is a small CLI for publishing public files to your own Cloudflare R2 b
 
 The CLI is the product. The skill teaches an agent how to use it.
 
+The hosted service at <https://pagedrop.page>, which publishes through an MCP server instead of your own bucket, lives in [`site/`](site/README.md).
+
 Page Drop keeps no local copy of uploaded files. It authenticates with one Cloudflare API token read from your home directory `.env` or `.env.local`, and its config file contains only the Cloudflare account ID, bucket name, public URL, and jurisdiction.
 
 ## Requirements

@@ -6,3 +6,5 @@ ADMIN_EMAILS=
 ADMIN_USER_IDS=
 # Development talks to Clerk's own domain, so no proxy.
 PUBLIC_CLERK_PROXY_URL=
+# Encrypts page backend secrets: head -c 32 /dev/urandom | base64
+SECRETS_KEY=

@@ -3,6 +3,7 @@ import { env } from 'cloudflare:workers';
 import { withClerkHandler } from 'svelte-clerk/server';
 import { activeAccountBySubdomain } from '#lib/server/db.ts';
 import { notFoundPage, placeholderPage, serveObject } from '#lib/server/serve.ts';
+import { runBackend } from '#lib/server/backend.ts';
 import { classifyHost, isAppPath, rootDomain } from '#lib/server/site.ts';
 import { keyFromPath } from '#lib/keys.ts';
 import { handleMcp } from '#lib/server/mcp.ts';
@@ -39,8 +40,9 @@ function apexUrl(url: URL, path: string) {
 }
 
 /**
- * An account subdomain serves only published files, the same to everyone. The
- * dashboard lives on the apex, so nothing here is signed in or personalized.
+ * An account subdomain serves only published files, the same to everyone, and
+ * runs the backends those files carry. The dashboard lives on the apex, so
+ * nothing here is signed in or personalized.
  */
 async function serveAccountFile(subdomain: string, request: Request, url: URL) {
 	const host = `${subdomain}.${rootDomain()}`;
@@ -48,7 +50,9 @@ async function serveAccountFile(subdomain: string, request: Request, url: URL) {
 	if (!account) return html(notFoundPage('Nothing here', `${host} is not an active Page Drop address.`), 404);
 
 	const key = keyFromPath(url.pathname);
-	const response = key ? await serveObject(env.FILES, `${subdomain}/${key}`, request) : null;
+	// GET and HEAD serve the file. Anything else goes to the page's own backend, if it has one.
+	const reading = request.method === 'GET' || request.method === 'HEAD';
+	const response = !key ? null : reading ? await serveObject(env.FILES, `${subdomain}/${key}`, request) : await runBackend(account, key, request);
 	if (response) return response;
 	// Until something is published as "index", the bare address says what it is instead of a 404.
 	if (url.pathname === '/') return html(placeholderPage(host, apexUrl(url, '/')), 200);

@@ -18,6 +18,10 @@ export const variables = defineEnvVars({
 		description: 'Comma-separated Clerk user IDs that can remove accounts at /admin.',
 		schema: (value) => value || ''
 	},
+	SECRETS_KEY: {
+		description: 'Base64 of 32 random bytes. Encrypts the secrets that page backends read (src/lib/server/secrets.ts).',
+		schema: (value) => value || ''
+	},
 	ADMIN_EMAILS: {
 		description: 'Comma-separated verified emails that can remove accounts at /admin.',
 		schema: (value) => value || ''

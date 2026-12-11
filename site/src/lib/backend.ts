@@ -1,0 +1,61 @@
+/**
+ * Page backends. An HTML page can carry its own server code in one
+ * <script type="pagedrop/server"> block. Browsers don't run scripts of an
+ * unknown type, so the page is served unchanged and anyone can read the
+ * backend in its source. Requests to the page other than GET and HEAD run
+ * that block as a Worker module, whose default export handles fetch.
+ */
+
+export const SERVER_SCRIPT_TYPE = 'pagedrop/server';
+
+const SCRIPT = /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi;
+const TYPE_ATTRIBUTE = /(?:^|\s)type\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i;
+
+export class BackendError extends Error {}
+
+/**
+ * The code of the page's server block, or null when it has none. Throws when
+ * there is more than one, because only one can be the page's backend.
+ */
+export function extractServerCode(html: string): string | null {
+	const blocks: string[] = [];
+	for (const [, attributes, body] of html.matchAll(SCRIPT)) {
+		const match = TYPE_ATTRIBUTE.exec(attributes);
+		const type = (match?.[1] ?? match?.[2] ?? match?.[3] ?? '').trim().toLowerCase();
+		if (type === SERVER_SCRIPT_TYPE) blocks.push(body);
+	}
+	if (blocks.length > 1) {
+		throw new BackendError(`A page can have only one <script type="${SERVER_SCRIPT_TYPE}"> block; this one has ${blocks.length}.`);
+	}
+	if (blocks.length === 0) return null;
+	const code = blocks[0].trim();
+	if (!code) throw new BackendError(`The <script type="${SERVER_SCRIPT_TYPE}"> block is empty.`);
+	return code;
+}
+
+export function isHtml(contentType: string | undefined) {
+	return /^text\/html\b/i.test(contentType ?? '');
+}
+
+/** Secret names look like environment variables: WEBHOOK_URL, RESEND_API_KEY. */
+export const MAX_SECRETS = 50;
+export const MAX_SECRET_BYTES = 8 * 1024;
+
+export function secretNameProblem(name: string): string | null {
+	if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(name)) {
+		return 'Secret names use capital letters, digits and underscores, start with a letter, and are at most 64 characters, e.g. WEBHOOK_URL.';
+	}
+	return null;
+}
+
+/**
+ * Cookies on the request are dropped before a backend sees it: sign-in cookies
+ * for pagedrop.page cover every subdomain. Set-Cookie headers that name a
+ * Domain are dropped from the reply, so a backend can only set cookies for its
+ * own host.
+ */
+export function hostOnlyCookies(headers: Headers) {
+	const kept = headers.getSetCookie().filter((cookie) => !/;\s*domain\s*=/i.test(cookie));
+	headers.delete('set-cookie');
+	for (const cookie of kept) headers.append('set-cookie', cookie);
+}

@@ -13,6 +13,7 @@ export interface Account {
 	decided_at: number | null;
 	bytes_used: number;
 	file_count: number;
+	secrets_version: number;
 }
 
 export interface Connection {
@@ -28,12 +29,14 @@ export async function accountByUser(userId: string) {
 	return db().prepare('SELECT * FROM accounts WHERE clerk_user_id = ?').bind(userId).first<Account>();
 }
 
+export type ServingAccount = Pick<Account, 'clerk_user_id' | 'email' | 'subdomain' | 'secrets_version'>;
+
 /** Active account for a subdomain. Accounts whose access was removed serve nothing. */
 export async function activeAccountBySubdomain(subdomain: string) {
 	return db()
-		.prepare("SELECT clerk_user_id, subdomain FROM accounts WHERE subdomain = ? AND status = 'active'")
+		.prepare("SELECT clerk_user_id, email, subdomain, secrets_version FROM accounts WHERE subdomain = ? AND status = 'active'")
 		.bind(subdomain)
-		.first<Pick<Account, 'clerk_user_id' | 'subdomain'>>();
+		.first<ServingAccount>();
 }
 
 export async function subdomainTaken(subdomain: string, exceptUserId?: string) {
@@ -87,6 +90,7 @@ export async function deleteAccountRow(userId: string) {
 		db().prepare('DELETE FROM handoffs WHERE clerk_user_id = ?').bind(userId),
 		db().prepare('DELETE FROM uploads WHERE clerk_user_id = ?').bind(userId),
 		db().prepare('DELETE FROM file_days WHERE clerk_user_id = ?').bind(userId),
+		db().prepare('DELETE FROM secrets WHERE clerk_user_id = ?').bind(userId),
 		...grantDeletes(userId),
 		db().prepare('DELETE FROM accounts WHERE clerk_user_id = ?').bind(userId)
 	]);
