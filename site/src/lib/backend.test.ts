@@ -15,6 +15,9 @@ test('script blocks inside HTML comments are not backends', () => {
 	const block = `<script type="pagedrop/server">${handler}</script>`;
 	assert.equal(extractServerCode(`<!-- example: ${block} -->`), null);
 	assert.equal(extractServerCode(`<!-- old: ${block} -->${block}`), handler);
+	// Comment markers inside the backend's own code are part of the code.
+	const code = 'export default { fetch() { return new Response("<!-- note --> and <!-- open"); } };';
+	assert.equal(extractServerCode(`<script type="pagedrop/server">${code}</script>`), code);
 });
 
 test('pages without a server block have no backend', () => {

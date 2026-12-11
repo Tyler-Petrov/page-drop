@@ -8,9 +8,10 @@
 
 export const SERVER_SCRIPT_TYPE = 'pagedrop/server';
 
-const COMMENT = /<!--[\s\S]*?(?:-->|$)/g;
-// Attribute values in quotes may contain ">".
-const SCRIPT = /<script\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/script\s*>/gi;
+// An HTML comment, or a script element whose attribute values in quotes may contain ">".
+// Matching both in one left-to-right scan skips scripts inside comments, as browsers do,
+// and keeps "<!--" inside a script's own text as part of that script.
+const COMMENT_OR_SCRIPT = /<!--[\s\S]*?(?:-->|$)|<script\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/script\s*>/gi;
 const TYPE_ATTRIBUTE = /(?:^|\s)type\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i;
 
 export class BackendError extends Error {}
@@ -21,8 +22,8 @@ export class BackendError extends Error {}
  */
 export function extractServerCode(html: string): string | null {
 	const blocks: string[] = [];
-	// Browsers ignore scripts inside comments, so a commented-out example is not a backend.
-	for (const [, attributes, body] of html.replace(COMMENT, '').matchAll(SCRIPT)) {
+	for (const [, attributes, body] of html.matchAll(COMMENT_OR_SCRIPT)) {
+		if (attributes === undefined) continue; // a comment
 		const match = TYPE_ATTRIBUTE.exec(attributes);
 		const type = (match?.[1] ?? match?.[2] ?? match?.[3] ?? '').trim().toLowerCase();
 		if (type === SERVER_SCRIPT_TYPE) blocks.push(body);

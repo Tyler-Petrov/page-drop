@@ -38,10 +38,12 @@ export async function runBackend(account: ServingAccount, key: string, request: 
 	const head = await env.FILES.head(`${account.subdomain}/${key}`);
 	if (!head) return null;
 
-	const noBackend = () => message(405, 'This page only answers GET and HEAD.', { allow: 'GET, HEAD' });
-	if (!isHtml(head.httpMetadata?.contentType) || head.size > MAX_BACKEND_PAGE_BYTES) return noBackend();
+	const noBackend = (detail = '') => message(405, `This page only answers GET and HEAD.${detail}`, { allow: 'GET, HEAD' });
+	if (!isHtml(head.httpMetadata?.contentType)) return noBackend();
+	if (head.size > MAX_BACKEND_PAGE_BYTES) return noBackend(' Pages over 1 MB cannot have a backend.');
 	const object = await env.FILES.get(`${account.subdomain}/${key}`, { onlyIf: { etagMatches: head.etag } });
 	if (!object || !('body' in object)) return message(409, 'This page changed while loading. Try again.');
+	if (!isHtml(object.httpMetadata?.contentType)) return noBackend();
 	let code: string | null;
 	try {
 		code = extractServerCode(await object.text());
@@ -55,7 +57,8 @@ export async function runBackend(account: ServingAccount, key: string, request: 
 		return message(403, "This page's backend was published by an earlier owner of this address. Publish it again to run it.");
 	}
 
-	const id = `${account.clerk_user_id}/${account.subdomain}/${key}@${object.etag}@${account.secrets_version}`;
+	// The account's creation time keeps a forgotten and re-created account from reusing a warm Worker.
+	const id = `${account.clerk_user_id}@${account.requested_at}/${account.subdomain}/${key}@${object.etag}@${account.secrets_version}`;
 	const worker = env.LOADER.get(id, async () => ({
 		compatibilityDate: COMPATIBILITY_DATE,
 		mainModule: 'page.js',
@@ -76,6 +79,7 @@ export async function runBackend(account: ServingAccount, key: string, request: 
 		console.error('backend', id, error);
 		return message(500, `This page's <script type="${SERVER_SCRIPT_TYPE}"> backend failed.`);
 	}
+	if (reply.status === 101) return message(501, 'Page backends cannot accept WebSocket connections.');
 
 	const replyHeaders = new Headers(reply.headers);
 	hostOnlyCookies(replyHeaders);

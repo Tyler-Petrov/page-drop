@@ -29,12 +29,12 @@ export async function accountByUser(userId: string) {
 	return db().prepare('SELECT * FROM accounts WHERE clerk_user_id = ?').bind(userId).first<Account>();
 }
 
-export type ServingAccount = Pick<Account, 'clerk_user_id' | 'email' | 'subdomain' | 'secrets_version'>;
+export type ServingAccount = Pick<Account, 'clerk_user_id' | 'email' | 'subdomain' | 'secrets_version' | 'requested_at'>;
 
 /** Active account for a subdomain. Accounts whose access was removed serve nothing. */
 export async function activeAccountBySubdomain(subdomain: string) {
 	return db()
-		.prepare("SELECT clerk_user_id, email, subdomain, secrets_version FROM accounts WHERE subdomain = ? AND status = 'active'")
+		.prepare("SELECT clerk_user_id, email, subdomain, secrets_version, requested_at FROM accounts WHERE subdomain = ? AND status = 'active'")
 		.bind(subdomain)
 		.first<ServingAccount>();
 }
