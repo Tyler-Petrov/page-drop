@@ -51,12 +51,42 @@ export function isHtml(contentType: string | undefined) {
 /** The Worker reads the whole page to find its backend, so pages with one stay small. */
 export const MAX_BACKEND_PAGE_BYTES = 1024 * 1024;
 
-/**
- * R2 custom metadata naming the account that wrote an object. A backend runs
- * only when it matches the account that owns the address now, so files left
- * behind by a deleted account never run with a new owner's secrets.
- */
-export const ownerMetadata = (userId: string) => ({ owner: userId });
+// Use the Workers HTML parser so an example in text, an attribute or a
+// template cannot grant public write access. Also used to stamp the served client.
+export function stateScript(onScript: (element: Element) => void) {
+	let templates = 0;
+	return new HTMLRewriter()
+		.on('template', { element(el) {
+			if (el.namespaceURI !== 'http://www.w3.org/1999/xhtml') return;
+			templates++;
+			el.onEndTag(() => { templates--; });
+		} })
+		.on('script[src]', { element(el) {
+			if (el.namespaceURI !== 'http://www.w3.org/1999/xhtml') return;
+			if (templates || el.hasAttribute('nomodule') || el.getAttribute('src')?.trim() !== '/_pagedrop/state.js') return;
+			const type = el.getAttribute('type')?.trim().toLowerCase() ?? '';
+			if (['', 'module', 'text/javascript', 'application/javascript'].includes(type)) onScript(el);
+		} });
+}
+
+export async function stateDeclaration(html: string | ArrayBuffer): Promise<string | null> {
+	let declaration: string | null = null;
+	const parser = stateScript(el => { declaration ??= el.getAttribute('data-states') ?? ''; });
+	await parser.transform(new Response(html)).arrayBuffer();
+	return declaration;
+}
+
+/** A fresh ID on first opt-in prevents a later page at a reused URL from inheriting data. */
+export function pageMetadata(owner: string, declaration: string | null, previous?: Record<string, string>): Record<string, string> {
+	if (declaration === null) return { owner };
+	const names = [...new Set(declaration.split(/\s+/).filter(Boolean))];
+	if (names.length > 8 || names.some(name => !/^[a-zA-Z0-9_-]{1,64}$/.test(name))) {
+		throw new BackendError('data-states accepts up to 8 space-separated names of 1 to 64 letters, digits, underscores or hyphens.');
+	}
+	const stateId = previous?.owner === owner ? previous.stateId : undefined;
+	const result = { owner, stateId: stateId || crypto.randomUUID() };
+	return names.length ? { ...result, stateNames: names.join(' ') } : result;
+}
 
 /** Secret names look like environment variables: WEBHOOK_URL, RESEND_API_KEY. */
 export const MAX_SECRETS = 50;

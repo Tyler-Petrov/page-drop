@@ -31,6 +31,11 @@
 		// The bring-your-own bucket that pagedrop.page served before this app existed.
 		{ "binding": "LEGACY", "bucket_name": "page-drop" }
 	],
+	// One SQLite-backed Durable Object per page that opts into shared state.
+	"durable_objects": {
+		"bindings": [{ "name": "PAGE_STATE", "class_name": "PageState" }]
+	},
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["PageState"] }],
 	"d1_databases": [
 		{
 			"binding": "DB",
@@ -45,6 +50,8 @@
 		{ "name": "WRITE_LIMITER", "namespace_id": "1001", "simple": { "limit": 60, "period": 60 } },
 		{ "name": "MCP_LIMITER", "namespace_id": "1002", "simple": { "limit": 300, "period": 60 } },
 		{ "name": "AUTH_LIMITER", "namespace_id": "1003", "simple": { "limit": 30, "period": 60 } },
+		// Shared state writes and socket connections, per visitor IP and address.
+		{ "name": "STATE_LIMITER", "namespace_id": "1005", "simple": { "limit": 120, "period": 60 } },
 		// Requests to page backends, per account address.
 		{ "name": "BACKEND_LIMITER", "namespace_id": "1004", "simple": { "limit": 120, "period": 60 } }
 	],
