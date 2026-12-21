@@ -4,6 +4,7 @@ import { withClerkHandler } from 'svelte-clerk/server';
 import { activeAccountBySubdomain } from '#lib/server/db.ts';
 import { notFoundPage, placeholderPage, serveObject } from '#lib/server/serve.ts';
 import { runBackend } from '#lib/server/backend.ts';
+import { handleState } from '#lib/server/shared-state.ts';
 import { classifyHost, isAppPath, rootDomain } from '#lib/server/site.ts';
 import { keyFromPath } from '#lib/keys.ts';
 import { handleMcp } from '#lib/server/mcp.ts';
@@ -48,6 +49,7 @@ async function serveAccountFile(subdomain: string, request: Request, url: URL) {
 	const host = `${subdomain}.${rootDomain()}`;
 	const account = await activeAccountBySubdomain(subdomain);
 	if (!account) return html(notFoundPage('Nothing here', `${host} is not an active Page Drop address.`), 404);
+	if (url.pathname === '/_pagedrop/state') return handleState(account, request, url);
 
 	const key = keyFromPath(url.pathname);
 	// GET and HEAD serve the file. Anything else goes to the page's own backend, if it has one.

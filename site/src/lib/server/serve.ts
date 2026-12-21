@@ -1,3 +1,5 @@
+import { stateScript } from '#lib/backend.ts';
+
 /**
  * Serves one R2 object as an HTTP response, with conditional requests and byte
  * ranges so browsers can seek in video and revalidate with ETags.
@@ -28,6 +30,18 @@ export async function serveObject(bucket: R2Bucket, objectKey: string, request: 
 		const ifModifiedSince = request.headers.get('if-modified-since');
 		const status = ifNoneMatch || ifModifiedSince ? 304 : 412;
 		return new Response(null, { status, headers });
+	}
+
+	// Tie even a delayed first subscription to the page that supplied the HTML.
+	// Its ID is public, and changes when a deleted URL is reused.
+	const id = object.customMetadata?.stateId;
+	if (id && !hasRange) {
+		headers.set('cache-control', 'no-store');
+		headers.delete('accept-ranges');
+		headers.delete('etag');
+		headers.delete('last-modified');
+		if (request.method === 'HEAD') return new Response(null, { headers });
+		return stateScript(el => el.setAttribute('data-pagedrop-id', id)).transform(new Response(object.body, { headers }));
 	}
 
 	const range = object.range as { offset?: number; length?: number; suffix?: number } | undefined;

@@ -3,7 +3,8 @@ import { takeUpload } from './db.ts';
 import { sha256Hex } from './crypto.ts';
 import { accountOrigin } from './site.ts';
 import { encodeKey } from '#lib/keys.ts';
-import { ownerMetadata } from '#lib/backend.ts';
+import { retireState, statePageChanged } from './shared-state.ts';
+import { BackendError, isHtml, MAX_BACKEND_PAGE_BYTES, pageMetadata, stateDeclaration } from '#lib/backend.ts';
 import { allowed, MAX_FILE_BYTES, quotaProblem, recordUsage } from './limits.ts';
 
 export const UPLOAD_PATH = /^\/api\/v1\/uploads\/(pdu_[0-9a-f]{64})$/;
@@ -40,12 +41,30 @@ export async function handleUpload(request: Request, url: URL, id: string) {
 	const problem = quotaProblem(account.bytes_used, existing?.size ?? 0, declared);
 	if (problem) return message(413, problem);
 
-	const object = await env.FILES.put(objectKey, request.body ?? new ArrayBuffer(0), {
+	if (existing?.customMetadata?.stateId && isHtml(upload.content_type) && declared > MAX_BACKEND_PAGE_BYTES) {
+		return message(413, 'Cannot replace a shared page with HTML over 1 MiB. Remove the shared state script first to clear its state.');
+	}
+	// Only small HTML pages need inspection. Keep larger uploads and binary files streaming.
+	const html = isHtml(upload.content_type) && declared <= MAX_BACKEND_PAGE_BYTES ? await request.arrayBuffer() : null;
+	let customMetadata: Record<string, string>;
+	try {
+		customMetadata = pageMetadata(account.clerk_user_id, html && await stateDeclaration(html), existing?.customMetadata);
+	} catch (error) {
+		if (error instanceof BackendError) return message(400, error.message);
+		throw error;
+	}
+	const conflict = `${upload.key} changed during the upload. Request a new link and retry.`;
+	if (await statePageChanged(existing)) return message(412, conflict);
+	const object = await env.FILES.put(objectKey, html ?? request.body ?? new ArrayBuffer(0), {
 		httpMetadata: { contentType: upload.content_type },
-		customMetadata: ownerMetadata(account.clerk_user_id),
-		...(upload.replace ? {} : { onlyIf: { etagDoesNotMatch: '*' } })
+		customMetadata,
+		onlyIf: existing ? { etagMatches: existing.etag } : { etagDoesNotMatch: '*' }
 	});
-	if (!object) return message(412, exists);
+	if (!object) return message(412, existing ? conflict : exists);
+	retireState(account, existing?.customMetadata, customMetadata);
 	await recordUsage(account.clerk_user_id, object.size - (existing?.size ?? 0), existing ? 0 : 1);
-	return message(201, `Published ${accountOrigin(account.subdomain, url)}/${encodeKey(upload.key)} (${object.size} bytes)`);
+	const note = isHtml(upload.content_type) && !html
+		? ' Shared state is disabled for HTML over 1 MiB.'
+		: customMetadata.stateId ? ' with public shared state' : '';
+	return message(201, `Published ${accountOrigin(account.subdomain, url)}/${encodeKey(upload.key)} (${object.size} bytes)${note}`);
 }
