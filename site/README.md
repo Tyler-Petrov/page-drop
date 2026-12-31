@@ -10,6 +10,8 @@ The hosted Page Drop service: a SvelteKit app on one Cloudflare Worker.
 
 `/mcp` is a stateless Streamable HTTP MCP server: each POST carries a JSON-RPC message and gets a JSON reply. Its tools are `publish`, `upload_link`, `edit`, `read`, `read_state`, `list`, `delete`, and `set_secret`, `list_secrets` and `delete_secret` for page backends. The dashboard shows a two-sentence setup prompt, with a Copy button, that tells an agent to add it.
 
+To use one local design guide for a connection, set the HTTP header `X-PageDrop-Design: ./DESIGN.md` on each MCP request. For a personal default, use a path such as `~/.config/pagedrop/DESIGN.md`. Use a project-relative or home-relative Markdown path with letters, digits, dots, underscores, hyphens and slashes (up to 256 characters). The agent needs local file access. Page Drop includes the path in its startup instructions and the descriptions of `publish`, `upload_link` and `edit`. The agent reads the file locally and applies its guidance when designing HTML. The server receives the path and the published output. It never fetches the guide or changes the HTML. Omit the header to keep the default behavior.
+
 pagedrop.page is the OAuth 2.1 authorization server for it, so MCP clients sign in with a browser link instead of a pasted token:
 
 1. A request without a token gets a 401 pointing at `/.well-known/oauth-protected-resource`, which names pagedrop.page as the authorization server (`/.well-known/oauth-authorization-server`).

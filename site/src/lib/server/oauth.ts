@@ -12,7 +12,7 @@ const REFRESH_MS = 60 * 24 * 60 * 60 * 1000;
 export const CORS_HEADERS = {
 	'access-control-allow-origin': '*',
 	'access-control-allow-methods': 'GET, POST, OPTIONS',
-	'access-control-allow-headers': 'authorization, content-type, mcp-protocol-version, mcp-session-id',
+	'access-control-allow-headers': 'authorization, content-type, mcp-protocol-version, mcp-session-id, x-pagedrop-design',
 	'access-control-expose-headers': 'www-authenticate, mcp-session-id'
 };
 

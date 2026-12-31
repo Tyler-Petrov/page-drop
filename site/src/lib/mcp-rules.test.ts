@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { designInstructions } from './design.ts';
 import { applyEdits } from './edits.ts';
 import { redirectUriMatches, redirectUriProblem } from './oauth-rules.ts';
 
@@ -46,4 +47,14 @@ test('the setup prompt is short and names the server', async () => {
 		assert.ok(prompt.includes(part), part);
 	}
 	assert.ok(prompt.split(/(?<=\.)\s/).length <= 2, 'two sentences at most');
+});
+
+test('a connection can point the agent at one local Markdown guide', () => {
+	assert.equal(designInstructions(null), '');
+	assert.match(designInstructions('./DESIGN.md')!, /"\.\/DESIGN\.md" relative to the project root/);
+	assert.match(designInstructions('~/.config/pagedrop/DESIGN.md')!, /home directory/);
+	assert.ok(designInstructions('docs/brand-v2.md'));
+	for (const invalid of ['', '../DESIGN.md', 'docs/../../secret.md', '/etc/passwd', 'https://example.com/x.md', 'a.md, b.md', 'read this.md', 'x'.repeat(256) + '.md']) {
+		assert.equal(designInstructions(invalid), null, invalid);
+	}
 });
